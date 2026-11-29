@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#182238">
+<title>ランダム画像パズル</title>
+<style>
+:root{color-scheme:dark;--bg:#101827;--panel:#1c2940;--accent:#8dd8c7;--muted:#aebbd0}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#101827,#202d43);color:#f4f7fb;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100vh;padding:20px 14px 36px}
+main{max-width:520px;margin:auto}.top{text-align:center;margin:8px 0 18px}.top h1{font-size:25px;margin:0 0 6px}.top p{color:var(--muted);margin:0;font-size:14px}
+.panel{background:rgba(28,41,64,.94);border:1px solid #34445e;border-radius:18px;padding:16px;margin:12px 0;box-shadow:0 10px 30px #0003}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}.stat{color:var(--muted);font-size:14px}.stat strong{color:white;font-size:18px}
+button{border:0;border-radius:12px;padding:12px 16px;font-size:15px;font-weight:700;background:var(--accent);color:#142438;cursor:pointer}button.secondary{background:#34445e;color:#f4f7fb}button:disabled{opacity:.45}
+#board{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;max-width: min(100%,440px);margin:16px auto 8px;aspect-ratio:1;touch-action:manipulation}
+.tile{border:2px solid #42536e;border-radius:6px;overflow:hidden;background:#27364e;position:relative;padding:0;min-width:0;min-height:0}
+.tile.selected{border:3px solid #ffe18a;box-shadow:0 0 0 2px #ffe18a55}
+.tile img{width:100%;height:100%;display:block;object-fit:fill;pointer-events:none}
+.tile .num{position:absolute;left:4px;top:3px;font-size:10px;color:white;text-shadow:0 1px 3px #000;background:#0007;border-radius:5px;padding:1px 4px}
+#reveal{display:none;text-align:center}#reveal img{width:100%;max-width:420px;border-radius:12px;margin-top:10px}
+.hint{font-size:13px;color:var(--muted);line-height:1.55;text-align:center}.actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+#message{min-height:24px;text-align:center;font-weight:700;color:#ffe18a}
+input[type=file]{max-width:100%;color:#dce6f5}#presetList{display:grid;gap:7px;margin-top:10px;text-align:left}#collection{display:flex;gap:8px;flex-wrap:wrap}.chip{background:#34445e;border-radius:20px;padding:7px 11px;font-size:12px;color:#eaf1fb}
+footer{text-align:center;color:#8e9bb0;font-size:11px;margin-top:18px}
+</style>
+</head>
+<body>
+<main>
+<header class="top"><h1>🎲 ランダム画像パズル</h1><p>完成するまで、どんな画像かは秘密。</p></header>
+<section class="panel">
+ <div class="row"><div class="stat">難易度 <strong>4×4</strong></div><div class="stat">正解ピース <strong id="progress">0 / 16</strong></div></div>
+ <div id="board" aria-label="パズル盤面"></div>
+ <div id="message">「ゲーム開始」を押してね！</div>
+ <p class="hint">ピースを2つタップすると位置を交換できるよ。正しい場所に戻そう！</p>
+ <div class="actions"><button id="start">ゲーム開始</button><button id="shuffle" class="secondary" disabled>並べ直す</button></div>
+</section>
+<section class="panel" id="reveal">
+ <h2>🎉 完成！</h2><p>今回の画像はこちら！</p>
+ <img id="afterImage" alt="完成した画像">
+ <div class="actions"><button id="next">次の画像で遊ぶ</button></div>
+</section>
+
+<section class="panel">
+ <h2>🖼️ 自分の画像プリセット</h2>
+ <p class="hint">「変更前」と「変更後」の画像を登録すると、ゲーム開始時にランダムで出題されるよ。標準プリセットは入っていません。画像は最大1600px・JPEG品質88%で保存します。</p>
+ <label>プリセット名<br><input id="presetName" type="text" maxlength="30" placeholder="例：ステージ1" style="width:100%;padding:11px;border-radius:10px;margin:7px 0 12px;background:#101827;color:white;border:1px solid #52627b"></label>
+ <label>変更前の画像<br><input id="beforeFile" type="file" accept="image/*" style="display:block;margin:8px 0 14px"></label>
+ <label>変更後の画像<br><input id="afterFile" type="file" accept="image/*" style="display:block;margin:8px 0 14px"></label>
+ <div class="actions"><button id="addPreset">画像ペアを登録</button></div>
+ <p id="presetMessage" class="hint" aria-live="polite"></p>
+ <div id="presetList" class="hint"></div>
+</section>
+
+<section class="panel">
+ <div class="row"><strong>🏅 クリアした画像</strong><span class="stat" id="count">0 枚</span></div>
+ <div id="collection" class="hint">まだクリアした画像はないよ。</div>
+</section>
+<footer>画像は端末のブラウザ内で処理・保存されます。GitHub Pagesには画像データをアップロードしません。</footer>
+</main>
+<script>
+const N=4, total=16;
+let current=null, tiles=[], selected=null, done=[], started=false;
+const board=document.getElementById('board'), progress=document.getElementById('progress'), message=document.getElementById('message'), reveal=document.getElementById('reveal');
+const presetMessage=document.getElementById('presetMessage'), presetList=document.getElementById('presetList');
+const DB_NAME='RandomImagePuzzleDB', DB_VERSION=1, STORE_NAME='settings';
+const CUSTOM_KEY='randomImagePuzzleCustomPresetsV1';
+let customPresets=[];
+let drawBag=[];
+function openDB(){
+ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open(DB_NAME,DB_VERSION);
+  req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains(STORE_NAME))req.result.createObjectStore(STORE_NAME);};
+  req.onsuccess=()=>resolve(req.result);
+  req.onerror=()=>reject(req.error||new Error('画像保存用データベースを開けませんでした。'));
+ });
+}
+async function loadCustom(){
+ const db=await openDB();
+ const value=await new Promise((resolve,reject)=>{
+  const req=db.transaction(STORE_NAME,'readonly').objectStore(STORE_NAME).get('customPresets');
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+ });
+ db.close();
+ if(Array.isArray(value)) return value;
+ try{
+  const old=JSON.parse(localStorage.getItem(CUSTOM_KEY)||'[]');
+  if(Array.isArray(old)&&old.length){await saveCustom(old);localStorage.removeItem(CUSTOM_KEY);return old;}
+ }catch(e){}
+ return [];
+}
+async function saveCustom(list=customPresets){
+ const db=await openDB();
+ await new Promise((resolve,reject)=>{
+  const tx=db.transaction(STORE_NAME,'readwrite');
+  tx.objectStore(STORE_NAME).put(list,'customPresets');
+  tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error||new Error('保存に失敗しました。'));
+  tx.onabort=()=>reject(tx.error||new Error('保存が中断されました。'));
+ });
+ db.close();
+}
+function allPresets(){return customPresets;}
+async function showStorageInfo(){
+ if(navigator.storage&&navigator.storage.estimate){
+  try{const e=await navigator.storage.estimate();const used=Math.round((e.usage||0)/1024/1024*10)/10;const quota=Math.round((e.quota||0)/1024/1024);presetMessage.textContent=`登録済み：${customPresets.length}組（標準プリセットなし）／ブラウザ保存領域：約${used}MB使用・上限目安${quota}MB`;}catch(e){}
+ }else{presetMessage.textContent=`登録済み：${customPresets.length}組（標準プリセットなし）。保存可能量はSafariが管理します。`;}
+}
+function refreshPresetList(){
+ presetList.innerHTML='';
+ presetList.textContent=`登録済み：${customPresets.length}組（標準プリセットなし）`;
+ customPresets.forEach((p,i)=>{
+  const row=document.createElement('div');row.className='row';
+  const name=document.createElement('span');name.textContent='📷 '+p.name;
+  const del=document.createElement('button');del.className='secondary';del.textContent='削除';del.addEventListener('click',async()=>{
+   const removed=customPresets.splice(i,1)[0];
+   try{await saveCustom();refreshPresetList();presetMessage.textContent='プリセットを削除したよ。';await showStorageInfo();}
+   catch(e){customPresets.splice(i,0,removed);refreshPresetList();presetMessage.textContent='削除を保存できなかったよ。空き容量を確認してね。';}
+  });
+  row.append(name,del);presetList.append(row);
+ });
+}
+function readResizedImage(file){
+ return new Promise((resolve,reject)=>{
+  if(!file){reject(new Error('画像を2枚選んでね。'));return;}
+  if(!file.type.startsWith('image/')){reject(new Error('画像ファイルを選んでね。'));return;}
+  const reader=new FileReader();
+  reader.onerror=()=>reject(new Error('画像を読み込めなかったよ。'));
+  reader.onload=()=>{
+   const im=new Image();
+   im.onerror=()=>reject(new Error('画像を開けなかったよ。'));
+   im.onload=()=>{
+    const max=1600,scale=Math.min(1,max/Math.max(im.width,im.height));
+    const canvas=document.createElement('canvas');canvas.width=Math.round(im.width*scale);canvas.height=Math.round(im.height*scale);
+    canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height);
+    resolve(canvas.toDataURL('image/jpeg',.88));
+   };
+   im.src=reader.result;
+  };
+  reader.readAsDataURL(file);
+ });
+}
+document.getElementById('addPreset').addEventListener('click',async()=>{
+ const name=document.getElementById('presetName').value.trim()||`マイ画像${customPresets.length+1}`;
+ const before=document.getElementById('beforeFile').files[0], after=document.getElementById('afterFile').files[0];
+ try{
+  presetMessage.textContent='画像を準備中…';
+  const [beforeData,afterData]=await Promise.all([readResizedImage(before),readResizedImage(after)]);
+  customPresets.push({name,before:beforeData,after:afterData});
+  try{
+   await saveCustom();
+   document.getElementById('presetName').value='';
+   document.getElementById('beforeFile').value='';
+   document.getElementById('afterFile').value='';
+   presetMessage.textContent=`「${name}」を登録したよ！`;
+   refreshPresetList();await showStorageInfo();
+  }catch(saveError){customPresets.pop();throw saveError;}
+ }catch(e){presetMessage.textContent='保存できなかったよ。iPhoneの空き容量やSafariの保存領域を確認してね。';}
+});
+function makeTiles(src){
+ return new Promise((resolve,reject)=>{
+  const im=new Image();im.onerror=()=>reject(new Error('画像を読み込めなかったよ。'));
+  im.onload=()=>{
+   const canvas=document.createElement('canvas');canvas.width=640;canvas.height=640;
+   const ctx=canvas.getContext('2d');ctx.fillStyle='#26364c';ctx.fillRect(0,0,640,640);
+   const side=Math.min(im.width,im.height),sx=(im.width-side)/2,sy=(im.height-side)/2;
+   ctx.drawImage(im,sx,sy,side,side,0,0,640,640);
+   const pieces=[];
+   for(let r=0;r<N;r++)for(let c=0;c<N;c++){
+    const cv=document.createElement('canvas');cv.width=160;cv.height=160;
+    cv.getContext('2d').drawImage(canvas,c*160,r*160,160,160,0,0,160,160);
+    pieces.push(cv.toDataURL('image/jpeg',.88));
+   }
+   resolve(pieces);
+  };im.src=src;
+ });
+}
+function shuffle(a){for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+function render(){
+ board.innerHTML='';
+ tiles.forEach((t,i)=>{
+  const b=document.createElement('button');b.className='tile'+(selected===i?' selected':'');b.setAttribute('aria-label',`ピース ${i+1}`);
+  const im=document.createElement('img');im.src=t.src;b.appendChild(im);
+  b.addEventListener('click',()=>tap(i));board.appendChild(b);
+ });
+ const correct=tiles.filter((t,i)=>t.id===i).length;progress.textContent=`${correct} / 16`;
+}
+function tap(i){
+ if(!started)return;
+ if(selected===null){selected=i;render();return;}
+ if(selected===i){selected=null;render();return;}
+ [tiles[selected],tiles[i]]=[tiles[i],tiles[selected]];selected=null;render();
+ if(tiles.every((t,i)=>t.id===i))complete();
+}
+function complete(){
+ started=false;reveal.style.display='block';document.getElementById('afterImage').src=current.after;
+ message.textContent='全ピース正解！';document.getElementById('shuffle').disabled=true;
+ if(!done.includes(current.name))done.push(current.name);
+ document.getElementById('count').textContent=done.length+' 枚';
+ const col=document.getElementById('collection');col.innerHTML='';
+ done.forEach(n=>{let e=document.createElement('span');e.className='chip';e.textContent='✓ '+n;col.appendChild(e)});
+}
+async function begin(){
+ const pool=allPresets();
+ if(!pool.length){message.textContent='画像プリセットを登録してね。';return;}
+ if(drawBag.length===0){drawBag=shuffle(pool.map((_,i)=>i));}
+ const index=drawBag.pop();current=pool[index];
+ try{
+  const pieces=await makeTiles(current.before);
+  tiles=shuffle(pieces.map((src,id)=>({src,id})));
+  if(tiles.every((t,i)=>t.id===i))[tiles[0],tiles[1]]=[tiles[1],tiles[0]];
+  selected=null;started=true;reveal.style.display='none';message.textContent='画像の正体を当ててみよう！';
+  document.getElementById('shuffle').disabled=false;render();
+ }catch(e){message.textContent=e.message;}
+}
+document.getElementById('start').addEventListener('click',begin);
+document.getElementById('next').addEventListener('click',begin);
+document.getElementById('shuffle').addEventListener('click',()=>{
+ if(!started)return;tiles=shuffle(tiles);if(tiles.every((t,i)=>t.id===i))[tiles[0],tiles[1]]=[tiles[1],tiles[0]];selected=null;render();
+});
+(async()=>{
+ try{customPresets=await loadCustom();refreshPresetList();await showStorageInfo();}
+ catch(e){presetMessage.textContent='保存領域を初期化できませんでした。Safariで開き直してね。';refreshPresetList();}
+})();
+</script>
+</body></html>
